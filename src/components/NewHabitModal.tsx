@@ -11,6 +11,15 @@ interface NewHabitModalProps {
 }
 
 const CATEGORIES = ['General', 'Fitness', 'Productivity', 'Mindset', 'Health']
+const DAYS = [
+  { day: 0, label: 'S' },
+  { day: 1, label: 'M' },
+  { day: 2, label: 'T' },
+  { day: 3, label: 'W' },
+  { day: 4, label: 'T' },
+  { day: 5, label: 'F' },
+  { day: 6, label: 'S' },
+]
 
 export default function NewHabitModal({
   isOpen,
@@ -24,6 +33,7 @@ export default function NewHabitModal({
   const [isQuantifiable, setIsQuantifiable] = useState(false)
   const [targetInput, setTargetInput] = useState('1')
   const [unit, setUnit] = useState('')
+  const [frequencyDays, setFrequencyDays] = useState<number[]>([0, 1, 2, 3, 4, 5, 6])
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
 
@@ -35,6 +45,16 @@ export default function NewHabitModal({
   }, [isOpen, initialCategory])
 
   if (!isOpen) return null
+
+  const toggleDay = (day: number) => {
+    setFrequencyDays((prev) => {
+      if (prev.includes(day)) {
+        if (prev.length === 1) return prev
+        return prev.filter((d) => d !== day)
+      }
+      return [...prev, day].sort((a, b) => a - b)
+    })
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -84,6 +104,7 @@ export default function NewHabitModal({
       habit_type: habitType,
       target_value: finalTarget,
       unit: finalUnit,
+      frequency_days: frequencyDays,
     })
 
     setSubmitting(false)
@@ -95,6 +116,7 @@ export default function NewHabitModal({
       setIsQuantifiable(false)
       setTargetInput('1')
       setUnit('')
+      setFrequencyDays([0, 1, 2, 3, 4, 5, 6])
       onClose()
     } else {
       setFormError(result.error || 'Failed to create habit.')
@@ -193,6 +215,29 @@ export default function NewHabitModal({
                   {cat}
                 </button>
               ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-400 mb-1.5">Repeat Days</label>
+            <div className="grid grid-cols-7 gap-1.5">
+              {DAYS.map(({ day, label }) => {
+                const active = frequencyDays.includes(day)
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    onClick={() => toggleDay(day)}
+                    className={`py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                      active
+                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                        : 'bg-slate-950 border-slate-800 text-slate-500'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                )
+              })}
             </div>
           </div>
 

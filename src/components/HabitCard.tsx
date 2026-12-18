@@ -10,6 +10,8 @@ import { createClient } from '@/utils/supabase/client'
 interface HabitCardProps {
   habit: any
   log?: any
+  isRestDay?: boolean
+  onSelect?: (habit: any) => void
   onProgress: (habitId: string, delta: number, action?: 'progress' | 'undo' | 'slip') => Promise<boolean>
   onArchive: (habitId: string) => Promise<void>
   onFreezeAwarded?: () => void
@@ -19,6 +21,8 @@ interface HabitCardProps {
 export default function HabitCard({
   habit,
   log,
+  isRestDay = false,
+  onSelect,
   onProgress,
   onArchive,
   onFreezeAwarded,
@@ -70,7 +74,8 @@ export default function HabitCard({
     }
   }
 
-  const handleToggle = async () => {
+  const handleToggle = async (e: React.MouseEvent) => {
+    e.stopPropagation()
     if (isBusy) return
     setIsBusy(true)
     try {
@@ -83,7 +88,6 @@ export default function HabitCard({
           await evaluateFreezeMilestone()
         }
       } else {
-        // Explicit 'undo' prevents negative habits from wiping streak to 0
         const ok = await onProgress(habit.id, -1, 'undo')
         if (ok) {
           sounds.playPop()
@@ -95,7 +99,8 @@ export default function HabitCard({
     }
   }
 
-  const handleLogSlip = async () => {
+  const handleLogSlip = async (e: React.MouseEvent) => {
+    e.stopPropagation()
     if (isBusy) return
     setShowMenu(false)
     setIsBusy(true)
@@ -111,7 +116,8 @@ export default function HabitCard({
     }
   }
 
-  const handleIncrement = async (amount: number) => {
+  const handleIncrement = async (e: React.MouseEvent, amount: number) => {
+    e.stopPropagation()
     if (isBusy) return
 
     if (amount > 0 && currentValue >= targetValue) {
@@ -150,7 +156,8 @@ export default function HabitCard({
     }
   }
 
-  const handleDelete = async () => {
+  const handleDelete = async (e: React.MouseEvent) => {
+    e.stopPropagation()
     setShowMenu(false)
     if (confirm(`Archive habit "${habitTitle}"?`)) {
       triggerHaptic('medium')
@@ -166,7 +173,8 @@ export default function HabitCard({
 
   return (
     <div
-      className={`relative rounded-2xl p-4 shadow-sm transition-all duration-300 border ${
+      onClick={() => onSelect?.(habit)}
+      className={`relative rounded-2xl p-4 shadow-sm transition-all duration-300 border cursor-pointer ${
         isCompleted
           ? 'bg-slate-900/60 border-emerald-500/30'
           : log?.status === 'missed'
@@ -202,6 +210,11 @@ export default function HabitCard({
               {habit.category && (
                 <span className="shrink-0 text-[10px] font-medium bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded">
                   {habit.category}
+                </span>
+              )}
+              {isRestDay && (
+                <span className="shrink-0 text-[10px] font-medium bg-slate-800/70 text-slate-400 px-1.5 py-0.5 rounded">
+                  Rest
                 </span>
               )}
             </div>
@@ -250,7 +263,7 @@ export default function HabitCard({
           ) : (
             <div className="flex items-center gap-1">
               <button
-                onClick={() => handleIncrement(-1)}
+                onClick={(e) => handleIncrement(e, -1)}
                 disabled={currentValue <= 0 || isBusy}
                 className="w-7 h-7 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300 disabled:opacity-30 active:scale-90"
                 title="Decrease progress"
@@ -258,7 +271,7 @@ export default function HabitCard({
                 <Minus className="w-3.5 h-3.5" />
               </button>
               <button
-                onClick={() => handleIncrement(1)}
+                onClick={(e) => handleIncrement(e, 1)}
                 aria-disabled={isAtLimit || isBusy}
                 className={`w-7 h-7 rounded-lg border flex items-center justify-center transition-all active:scale-90 ${
                   isAtLimit
@@ -272,7 +285,7 @@ export default function HabitCard({
             </div>
           )}
 
-          <div className="relative">
+          <div className="relative" onClick={(e) => e.stopPropagation()}>
             <button
               onClick={() => setShowMenu((prev) => !prev)}
               className="p-1 rounded-lg text-slate-500 hover:text-slate-300"
@@ -283,10 +296,7 @@ export default function HabitCard({
 
             {showMenu && (
               <>
-                <div
-                  className="fixed inset-0 z-10"
-                  onClick={() => setShowMenu(false)}
-                />
+                <div className="fixed inset-0 z-10" onClick={() => setShowMenu(false)} />
                 <div className="absolute right-0 top-8 z-20 bg-slate-950 border border-slate-800 rounded-xl p-1 shadow-2xl min-w-[130px]">
                   {isNegative && (
                     <button

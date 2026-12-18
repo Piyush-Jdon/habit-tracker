@@ -5,8 +5,10 @@ import { createClient } from '@/utils/supabase/client'
 import { Shield, Plus, LogOut, Zap, Award, CheckCircle2, AlertTriangle, Info } from 'lucide-react'
 import confetti from 'canvas-confetti'
 import HabitCard from '@/components/HabitCard'
+import HabitDetailDrawer from '@/components/HabitDetailDrawer'
 import Heatmap from '@/components/Heatmap'
 import DailyProgressBar from '@/components/DailyProgressBar'
+import DailySparkCard, { type MoodValue } from '@/components/DailySparkCard'
 import NewHabitModal from '@/components/NewHabitModal'
 import UpgradeModal from '@/components/UpgradeModal'
 import { sounds } from '@/utils/sound'
@@ -24,15 +26,40 @@ function getLocalTodayDate(): string {
   return `${year}-${month}-${day}`
 }
 
+function getLocalOffsetDate(daysOffset: number, baseDateStr?: string): string {
+  const base = baseDateStr
+    ? (() => {
+        const [y, m, day] = baseDateStr.split('-').map(Number)
+        return new Date(y, (m || 1) - 1, day || 1)
+      })()
+    : new Date()
+  base.setDate(base.getDate() + daysOffset)
+  const year = base.getFullYear()
+  const month = String(base.getMonth() + 1).padStart(2, '0')
+  const day = String(base.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+function isHabitScheduledForDay(habit: any, dayOfWeek: number): boolean {
+  const days = habit?.frequency_days
+  if (!Array.isArray(days) || days.length === 0) return true
+  return days.includes(dayOfWeek)
+}
+
 export default function Home() {
   const [user, setUser] = useState<any>(null)
   const [profile, setProfile] = useState<any>(null)
   const [habits, setHabits] = useState<any[]>([])
   const [logs, setLogs] = useState<any[]>([])
+  const [todayMood, setTodayMood] = useState<MoodValue | null>(null)
+  const [savingMood, setSavingMood] = useState(false)
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [isUpgradeOpen, setIsUpgradeOpen] = useState(false)
+  const [selectedHabitId, setSelectedHabitId] = useState<string | null>(null)
+  const [showAllDays, setShowAllDays] = useState(false)
   const [loading, setLoading] = useState(true)
   const [today, setToday] = useState<string>('')
+  const [todayDow, setTodayDow] = useState<number | null>(null)
   const [selectedCategory, setSelectedCategory] = useState<string>('All')
   const [milestoneMessage, setMilestoneMessage] = useState<string | null>(null)
   const [toast, setToast] = useState<{ text: string; tone: ToastTone } | null>(null)
@@ -56,11 +83,14 @@ export default function Home() {
   }, [])
 
   useEffect(() => {
-    setToday(getLocalTodayDate())
+     setTodayDow(new Date().getDay())
   }, [])
 
   const loadData = useCallback(async (userId: string, currentDate: string) => {
     if (!currentDate) return
+
+    const detectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+    await supabase.from('profiles').update({ timezone: detectedTz }).eq('id', userId)
 
     await supabase.rpc('evaluate_daily_streak_freezes', { p_today: currentDate })
 
@@ -84,6 +114,14 @@ export default function Home() {
       .select('*')
       .eq('user_id', userId)
     setLogs(logData || [])
+
+    const { data: moodRow } = await supabase
+      .from('daily_moods')
+      .select('mood')
+      .eq('user_id', userId)
+      .eq('log_date', currentDate)
+      .maybeSingle()
+    setTodayMood((moodRow?.mood as MoodValue) || null)
 
     setLoading(false)
   }, [supabase])
@@ -111,6 +149,29 @@ export default function Home() {
     if (error) console.error('OAuth sign in error:', error.message)
   }
 
+  const handleSelectMood = async (mood: MoodValue) => {
+    if (!user || !today || savingMood) return
+    setSavingMood(true)
+    const previousMood = todayMood
+    setTodayMood(mood)
+
+    const { error } = await supabase
+      .from('daily_moods')
+      .upsert(
+        { user_id: user.id, log_date: today, mood },
+        { onConflict: 'user_id,log_date' }
+      )
+
+    setSavingMood(false)
+    if (error) {
+      setTodayMood(previousMood)
+      showToast(`Could not save mood: ${error.message}`, 'warning')
+    } else {
+      sounds.playPop()
+      showToast(`Mood logged: ${mood}`, 'info')
+    }
+  }
+
   const handleProgress = async (
     habitId: string,
     delta: number,
@@ -135,7 +196,6 @@ export default function Home() {
       const result = Array.isArray(data) ? data[0] : data
       if (!result) return false
 
-      // Sync local state with authoritative database values
       setLogs((prev) => {
         const filtered = prev.filter((l) => !(l.habit_id === habitId && l.log_date === today))
         return [
@@ -157,6 +217,26 @@ export default function Home() {
         )
       )
 
+      const prevLevel = Number(profile?.level ?? 1)
+      const nextLevel = Number(result.level ?? prevLevel)
+      const xpAwarded = Number(result.xp_awarded ?? 0)
+
+      setProfile((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              xp: result.total_xp ?? prev.xp,
+              level: nextLevel,
+            }
+          : prev
+      )
+
+      if (nextLevel > prevLevel) {
+        showToast(`Rank up! You reached Level ${nextLevel} (+${xpAwarded} XP)`, 'success')
+      } else if (xpAwarded > 0) {
+        showToast(`+${xpAwarded} XP earned`, 'success')
+      }
+
       if (result.hit_limit) {
         showToast('Daily goal already reached.', 'info')
         return false
@@ -174,6 +254,59 @@ export default function Home() {
     }
 
     return false
+  }
+
+  const handleSaveEdit = async (
+    habitId: string,
+    updates: {
+      title: string
+      category: string
+      target_value: number
+      unit: string | null
+      frequency_days: number[]
+    }
+  ): Promise<boolean> => {
+    const { error } = await supabase
+      .from('habits')
+      .update(updates)
+      .eq('id', habitId)
+
+    if (error) {
+      showToast(`Could not update habit: ${error.message}`, 'warning')
+      return false
+    }
+
+    setHabits((prev) => prev.map((h) => (h.id === habitId ? { ...h, ...updates } : h)))
+    showToast('Habit updated.', 'success')
+    return true
+  }
+
+  const handleRepairStreak = async (habitId: string): Promise<boolean> => {
+    const { data, error } = await supabase.rpc('repair_streak_with_freeze', {
+      p_habit_id: habitId,
+      p_restore_streak: 1,
+    })
+
+    if (error) {
+      showToast(`Could not repair streak: ${error.message}`, 'warning')
+      return false
+    }
+
+    const row = Array.isArray(data) ? data[0] : data
+    if (row) {
+      setHabits((prev) =>
+        prev.map((h) =>
+          h.id === habitId
+            ? { ...h, current_streak: row.current_streak, longest_streak: row.longest_streak }
+            : h
+        )
+      )
+      setProfile((prev: any) =>
+        prev ? { ...prev, streak_freezes_available: row.streak_freezes_available } : prev
+      )
+      showToast('Streak repaired using 1 Freeze.', 'success')
+    }
+    return true
   }
 
   const handleOpenAddModal = () => {
@@ -210,6 +343,7 @@ export default function Home() {
 
     if (!error) {
       setHabits((prev) => prev.filter((h) => h.id !== habitId))
+      if (selectedHabitId === habitId) setSelectedHabitId(null)
       showToast('Habit archived.', 'info')
     } else {
       showToast(`Could not archive habit: ${error.message}`, 'warning')
@@ -222,19 +356,40 @@ export default function Home() {
     if (user && today) loadData(user.id, today)
   }
 
-  const todayLogs = logs.filter((l) => l.log_date === today)
-  const filteredHabits = selectedCategory === 'All'
-    ? habits
-    : habits.filter((h) => h.category === selectedCategory)
+  const activeDow = todayDow ?? 0;
+  const scheduledHabits = habits.filter((h) => isHabitScheduledForDay(h, activeDow))
+  const poolHabits = showAllDays ? habits : scheduledHabits;
 
-  const completedTodayCount = habits.filter((h) => {
+  const todayLogs = logs.filter((l) => l.log_date === today)
+  const yesterdayStr = today ? getLocalOffsetDate(-1, today) : ''
+  const yesterdayCompletedCount = yesterdayStr
+    ? logs.filter((l) => l.log_date === yesterdayStr && l.status === 'completed').length
+    : 0
+
+  const headerDateLabel = today
+    ? (() => {
+        const [y, m, d] = today.split('-').map(Number)
+        return new Date(y, (m || 1) - 1, d || 1).toLocaleDateString('en-US', {
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric',
+        })
+      })()
+    : 'Today'
+
+  const filteredHabits = selectedCategory === 'All'
+    ? poolHabits
+    : poolHabits.filter((h) => h.category === selectedCategory)
+
+  const completedTodayCount = scheduledHabits.filter((h) => {
     const log = todayLogs.find((l) => l.habit_id === h.id)
     return log?.status === 'completed'
   }).length
 
-  // Celebrate 100% completion once per local calendar day (persisted across reloads)
+  const selectedHabit = habits.find((h) => h.id === selectedHabitId) || null
+
   useEffect(() => {
-    if (!today || loading || habits.length === 0) return
+    if (!today || loading || scheduledHabits.length === 0) return
 
     const storageKey = `celebrated_${today}`
     let alreadyCelebrated = false
@@ -244,7 +399,7 @@ export default function Home() {
       alreadyCelebrated = hasCelebrated100Ref.current
     }
 
-    if (completedTodayCount === habits.length) {
+    if (completedTodayCount === scheduledHabits.length) {
       if (!alreadyCelebrated && !hasCelebrated100Ref.current) {
         hasCelebrated100Ref.current = true
         try {
@@ -260,7 +415,7 @@ export default function Home() {
         localStorage.removeItem(storageKey)
       } catch {}
     }
-  }, [completedTodayCount, habits.length, loading, today, showToast])
+  }, [completedTodayCount, scheduledHabits.length, loading, today, showToast])
 
   if (loading) {
     return (
@@ -340,7 +495,6 @@ export default function Home() {
         </div>
       </header>
 
-      {/* Floating Toast Notification */}
       {toast && (
         <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md pointer-events-none">
           <div
@@ -374,10 +528,21 @@ export default function Home() {
       )}
 
       <div className="max-w-md mx-auto px-4 mt-5 space-y-4">
-        <Heatmap logs={logs} totalHabitsCount={habits.length} />
+        <DailySparkCard
+          today={today}
+          xp={Number(profile?.xp ?? 0)}
+          level={Number(profile?.level ?? 1)}
+          mood={todayMood}
+          yesterdayCompleted={yesterdayCompletedCount}
+          yesterdayTotal={scheduledHabits.length}
+          onSelectMood={handleSelectMood}
+          savingMood={savingMood}
+        />
+
+        <Heatmap logs={logs} totalHabitsCount={scheduledHabits.length} />
 
         <DailyProgressBar
-          total={habits.length}
+          total={scheduledHabits.length}
           completed={completedTodayCount}
         />
 
@@ -389,6 +554,15 @@ export default function Home() {
                 <span className="text-[11px] text-slate-500 font-medium">
                   ({habits.length}/{FREE_HABIT_LIMIT})
                 </span>
+              )}
+              {habits.length !== scheduledHabits.length && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllDays((prev) => !prev)}
+                  className="text-[11px] text-cyan-400 hover:text-cyan-300 underline underline-offset-2"
+                >
+                  {showAllDays ? 'Scheduled only' : `All (${habits.length})`}
+                </button>
               )}
             </div>
             <button
@@ -420,7 +594,11 @@ export default function Home() {
           <div className="space-y-3">
             {filteredHabits.length === 0 ? (
               <div className="p-8 text-center border border-dashed border-slate-800 rounded-2xl">
-                <p className="text-xs text-slate-400">No habits found in this category.</p>
+                <p className="text-xs text-slate-400">
+                  {showAllDays
+                    ? 'No habits found in this category.'
+                    : 'No habits scheduled for today. Tap "All" to view rest-day habits.'}
+                </p>
               </div>
             ) : (
               filteredHabits.map((habit) => (
@@ -428,6 +606,8 @@ export default function Home() {
                   key={habit.id}
                   habit={habit}
                   log={todayLogs.find((l) => l.habit_id === habit.id)}
+                  isRestDay={!isHabitScheduledForDay(habit, activeDow)}
+                  onSelect={(h) => setSelectedHabitId(h.id)}
                   onProgress={handleProgress}
                   onArchive={handleArchiveHabit}
                   onFreezeAwarded={handleFreezeAwarded}
@@ -438,6 +618,16 @@ export default function Home() {
           </div>
         </div>
       </div>
+
+      <HabitDetailDrawer
+        habit={selectedHabit}
+        logs={logs}
+        freezesAvailable={Number(profile?.streak_freezes_available ?? 0)}
+        onClose={() => setSelectedHabitId(null)}
+        onSaveEdit={handleSaveEdit}
+        onArchive={handleArchiveHabit}
+        onRepairStreak={handleRepairStreak}
+      />
 
       <NewHabitModal
         isOpen={isModalOpen}
