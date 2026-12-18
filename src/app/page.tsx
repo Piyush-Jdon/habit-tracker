@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useState, useCallback, useRef } from 'react'
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { createClient } from '@/utils/supabase/client'
 import { Shield, Plus, LogOut, Zap, Award, CheckCircle2, AlertTriangle, Info } from 'lucide-react'
 import confetti from 'canvas-confetti'
@@ -12,6 +12,8 @@ import DailySparkCard, { type MoodValue } from '@/components/DailySparkCard'
 import NewHabitModal from '@/components/NewHabitModal'
 import UpgradeModal from '@/components/UpgradeModal'
 import { sounds } from '@/utils/sound'
+import PushNotificationToggle from '@/components/PushNotificationToggle'
+import type { AuthChangeEvent, Session } from '@supabase/supabase-js'
 
 const CATEGORIES = ['All', 'General', 'Fitness', 'Productivity', 'Mindset', 'Health']
 const FREE_HABIT_LIMIT = 5
@@ -66,7 +68,7 @@ export default function Home() {
 
   const hasCelebrated100Ref = useRef(false)
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const supabase = createClient()
+  const supabase = useMemo(() => createClient(), [])
 
   const showToast = useCallback((text: string, tone: ToastTone = 'info') => {
     setToast({ text, tone })
@@ -83,7 +85,9 @@ export default function Home() {
   }, [])
 
   useEffect(() => {
-     setTodayDow(new Date().getDay())
+    const now = new Date()
+    setToday(getLocalTodayDate())
+    setTodayDow(now.getDay())
   }, [])
 
   const loadData = useCallback(async (userId: string, currentDate: string) => {
@@ -122,21 +126,76 @@ export default function Home() {
       .eq('log_date', currentDate)
       .maybeSingle()
     setTodayMood((moodRow?.mood as MoodValue) || null)
-
-    setLoading(false)
   }, [supabase])
 
   useEffect(() => {
-    const checkAuth = async () => {
-      const { data: { user } } = await supabase.auth.getUser()
-      setUser(user)
-      if (user && today) {
-        await loadData(user.id, today)
-      } else if (!user) {
-        setLoading(false)
-      }
+    if (!today) return
+    let active = true
+
+    const failSafeTimer = window.setTimeout(() => {
+      if (active) setLoading(false)
+    }, 4000)
+
+    const withTimeout = async <T,>(promise: Promise<T>, ms: number): Promise<T | undefined> => {
+      return await Promise.race([
+        promise,
+        new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), ms)),
+      ])
     }
-    checkAuth()
+
+    const init = async () => {
+        try {
+          type AuthUserResponse = Awaited<ReturnType<typeof supabase.auth.getUser>>
+          const authResult = await Promise.race<AuthUserResponse | undefined>([
+            supabase.auth.getUser(),
+            new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), 3500)),
+          ])
+          if (!active) return
+
+          if (!authResult || authResult.error) {
+            setUser(null)
+            return
+          }
+
+          const currentUser = authResult.data.user
+          setUser(currentUser)
+
+          if (currentUser) {
+            await withTimeout(loadData(currentUser.id, today), 5000)
+          }
+        } catch (err) {
+          console.error('Auth init failed:', err)
+        } finally {
+          window.clearTimeout(failSafeTimer)
+          if (active) setLoading(false)
+        }
+      }
+    init()
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      (_event: AuthChangeEvent, session: Session | null) => {
+        if (!active) return
+        const nextUser = session?.user ?? null
+        setUser(nextUser)
+        if (nextUser) {
+          void loadData(nextUser.id, today).finally(() => {
+            if (active) setLoading(false)
+          })
+        } else {
+          setProfile(null)
+          setHabits([])
+          setLogs([])
+          setTodayMood(null)
+          setLoading(false)
+        }
+      }
+    )
+
+    return () => {
+      active = false
+      window.clearTimeout(failSafeTimer)
+      subscription.unsubscribe()
+    }
   }, [loadData, supabase, today])
 
   const handleOAuthSignIn = async (provider: 'google' | 'github') => {
@@ -356,9 +415,9 @@ export default function Home() {
     if (user && today) loadData(user.id, today)
   }
 
-  const activeDow = todayDow ?? 0;
+  const activeDow = todayDow ?? 0
   const scheduledHabits = habits.filter((h) => isHabitScheduledForDay(h, activeDow))
-  const poolHabits = showAllDays ? habits : scheduledHabits;
+  const poolHabits = showAllDays ? habits : scheduledHabits
 
   const todayLogs = logs.filter((l) => l.log_date === today)
   const yesterdayStr = today ? getLocalOffsetDate(-1, today) : ''
@@ -475,15 +534,14 @@ export default function Home() {
                 </button>
               )}
             </div>
-            <p className="text-xs text-slate-400">
-              {new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
-            </p>
+            <p className="text-xs text-slate-400">{headerDateLabel}</p>
           </div>
           <div className="flex items-center gap-2">
             <div className="flex items-center gap-1.5 bg-cyan-950/40 border border-cyan-800/50 px-3 py-1 rounded-full text-xs font-medium text-cyan-300">
               <Shield className="w-3.5 h-3.5 text-cyan-400" />
               <span>{profile?.streak_freezes_available ?? 0} Freezes</span>
             </div>
+            <PushNotificationToggle onNotify={showToast} />
             <button
               onClick={() => supabase.auth.signOut().then(() => setUser(null))}
               className="p-1.5 rounded-lg text-slate-500 hover:text-slate-300"
