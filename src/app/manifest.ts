@@ -2,9 +2,9 @@ import type { MetadataRoute } from 'next'
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'Habit Tracker',
-    short_name: 'Habits',
-    description: 'Track daily habits, quantifiable targets, and protect your streaks.',
+    name: 'Emberly: Habit & Streak Tracker',
+    short_name: 'Emberly',
+    description: 'Track daily habits, quantifiable goals, and protect your streaks with Emberly.',
     start_url: '/',
     display: 'standalone',
     background_color: '#020617',

@@ -265,7 +265,7 @@ export default function Home() {
   if (loading) {
     return (
       <div className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-400">
-        <p className="animate-pulse">Loading Habit Tracker...</p>
+        <p className="animate-pulse">Loading Emberly...</p>
       </div>
     )
   }
@@ -276,7 +276,7 @@ export default function Home() {
         <div className="w-16 h-16 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center mb-6">
           <Shield className="w-8 h-8 text-emerald-400" />
         </div>
-        <h1 className="text-3xl font-bold tracking-tight mb-2">Habit Tracker</h1>
+        <h1 className="text-3xl font-bold tracking-tight mb-2">Emberly</h1>
         <p className="text-slate-400 text-sm max-w-xs mb-8">
           Daily habits, quantifiable goals, and streak freezes that keep your momentum alive.
         </p>
@@ -305,7 +305,7 @@ export default function Home() {
         <div className="max-w-md mx-auto flex items-center justify-between">
           <div>
             <div className="flex items-center gap-1.5">
-              <h1 className="text-lg font-bold text-slate-100">Habit Tracker</h1>
+              <h1 className="text-lg font-bold text-slate-100">Emberly</h1>
               {profile?.is_pro ? (
                 <span className="bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 text-[10px] font-black px-1.5 py-0.5 rounded uppercase tracking-wider">
                   Pro

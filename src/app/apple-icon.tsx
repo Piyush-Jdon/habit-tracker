@@ -8,18 +8,18 @@ export default function AppleIcon() {
     (
       <div
         style={{
+          fontSize: 100,
+          background: '#020617',
           width: '100%',
           height: '100%',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          background: '#020617',
-          borderRadius: '36px',
-          border: '3px solid #10b981',
-          fontSize: '84px',
+          color: '#34d399',
+          fontWeight: 800,
         }}
       >
-        🛡️
+        E
       </div>
     ),
     { ...size }

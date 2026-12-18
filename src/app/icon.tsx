@@ -8,18 +8,20 @@ export default function Icon() {
     (
       <div
         style={{
+          fontSize: 108,
+          background: '#020617',
           width: '100%',
           height: '100%',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          background: '#020617',
+          color: '#34d399',
           borderRadius: '40px',
-          border: '4px solid #10b981',
-          fontSize: '92px',
+          border: '6px solid #10b981',
+          fontWeight: 800,
         }}
       >
-        🛡️
+        E
       </div>
     ),
     { ...size }
