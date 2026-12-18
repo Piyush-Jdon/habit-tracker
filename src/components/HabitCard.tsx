@@ -10,13 +10,22 @@ import { createClient } from '@/utils/supabase/client'
 interface HabitCardProps {
   habit: any
   log?: any
-  onProgress: (habitId: string, delta: number) => Promise<boolean>
+  onProgress: (habitId: string, delta: number, action?: 'progress' | 'undo' | 'slip') => Promise<boolean>
   onArchive: (habitId: string) => Promise<void>
   onFreezeAwarded?: () => void
+  onNotify?: (message: string, tone?: 'info' | 'success' | 'warning') => void
 }
 
-export default function HabitCard({ habit, log, onProgress, onArchive, onFreezeAwarded }: HabitCardProps) {
+export default function HabitCard({
+  habit,
+  log,
+  onProgress,
+  onArchive,
+  onFreezeAwarded,
+  onNotify,
+}: HabitCardProps) {
   const [showMenu, setShowMenu] = useState(false)
+  const [isBusy, setIsBusy] = useState(false)
   const supabase = createClient()
 
   const habitTitle = habit?.title || habit?.name || 'Untitled Habit'
@@ -25,6 +34,7 @@ export default function HabitCard({ habit, log, onProgress, onArchive, onFreezeA
   const targetValue = Math.max(1, Number(habit?.target_value ?? 1))
   const isCompleted = log?.status === 'completed'
   const isQuantifiable = targetValue > 1 && !isNegative
+  const isAtLimit = isQuantifiable && currentValue >= targetValue
   const streak = Number(habit?.current_streak ?? 0)
 
   const getFlameBadge = () => {
@@ -56,49 +66,87 @@ export default function HabitCard({ habit, log, onProgress, onArchive, onFreezeA
       confetti({ particleCount: 75, spread: 70, origin: { y: 0.6 } })
       triggerHaptic('success')
       sounds.playSuccess()
-      if (onFreezeAwarded) onFreezeAwarded()
+      onFreezeAwarded?.()
     }
   }
 
   const handleToggle = async () => {
-    if (!isCompleted) {
-      const ok = await onProgress(habit.id, 1)
-      if (ok) {
-        sounds.playSuccess()
-        triggerHaptic('success')
-        confetti({ particleCount: 35, spread: 50, origin: { y: 0.8 } })
-        await evaluateFreezeMilestone()
+    if (isBusy) return
+    setIsBusy(true)
+    try {
+      if (!isCompleted) {
+        const ok = await onProgress(habit.id, 1, 'progress')
+        if (ok) {
+          sounds.playSuccess()
+          triggerHaptic('success')
+          confetti({ particleCount: 35, spread: 50, origin: { y: 0.8 } })
+          await evaluateFreezeMilestone()
+        }
+      } else {
+        // Explicit 'undo' prevents negative habits from wiping streak to 0
+        const ok = await onProgress(habit.id, -1, 'undo')
+        if (ok) {
+          sounds.playPop()
+          triggerHaptic('light')
+        }
       }
-    } else {
-      const ok = await onProgress(habit.id, -1)
-      if (ok) {
-        sounds.playPop()
-        triggerHaptic('light')
-      }
+    } finally {
+      setIsBusy(false)
     }
   }
 
   const handleLogSlip = async () => {
+    if (isBusy) return
     setShowMenu(false)
-    const ok = await onProgress(habit.id, -1)
-    if (ok) {
-      sounds.playWarning()
-      triggerHaptic('warning')
+    setIsBusy(true)
+    try {
+      const ok = await onProgress(habit.id, -1, 'slip')
+      if (ok) {
+        sounds.playWarning()
+        triggerHaptic('warning')
+        onNotify?.(`Slip recorded for "${habitTitle}". Tomorrow is a clean reset.`, 'warning')
+      }
+    } finally {
+      setIsBusy(false)
     }
   }
 
   const handleIncrement = async (amount: number) => {
-    const ok = await onProgress(habit.id, amount)
-    if (ok) {
-      if (currentValue + amount >= targetValue && !isCompleted) {
-        sounds.playSuccess()
-        triggerHaptic('success')
-        confetti({ particleCount: 35, spread: 50, origin: { y: 0.8 } })
-        await evaluateFreezeMilestone()
-      } else {
-        sounds.playPop()
-        triggerHaptic('light')
+    if (isBusy) return
+
+    if (amount > 0 && currentValue >= targetValue) {
+      sounds.playPop()
+      triggerHaptic('light')
+      onNotify?.(
+        `Goal reached! "${habitTitle}" is capped at ${targetValue} ${habit.unit || 'units'}.`,
+        'success'
+      )
+      return
+    }
+
+    if (amount < 0 && currentValue <= 0) return
+
+    setIsBusy(true)
+    try {
+      const clampedNext = Math.min(targetValue, Math.max(0, currentValue + amount))
+      const ok = await onProgress(habit.id, amount, amount < 0 ? 'undo' : 'progress')
+      if (ok) {
+        if (clampedNext >= targetValue && !isCompleted) {
+          sounds.playSuccess()
+          triggerHaptic('success')
+          confetti({ particleCount: 35, spread: 50, origin: { y: 0.8 } })
+          onNotify?.(
+            `Target hit! ${targetValue}/${targetValue} ${habit.unit || ''} completed.`.replace(/\s+\./, '.'),
+            'success'
+          )
+          await evaluateFreezeMilestone()
+        } else {
+          sounds.playPop()
+          triggerHaptic('light')
+        }
       }
+    } finally {
+      setIsBusy(false)
     }
   }
 
@@ -112,7 +160,9 @@ export default function HabitCard({ habit, log, onProgress, onArchive, onFreezeA
 
   const progressPercent = isQuantifiable
     ? Math.min(100, Math.round((currentValue / targetValue) * 100))
-    : isCompleted ? 100 : 0
+    : isCompleted
+    ? 100
+    : 0
 
   return (
     <div
@@ -125,9 +175,9 @@ export default function HabitCard({ habit, log, onProgress, onArchive, onFreezeA
       }`}
     >
       <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <div
-            className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold text-sm transition-transform duration-200 active:scale-95 ${
+            className={`w-10 h-10 shrink-0 rounded-xl flex items-center justify-center font-bold text-sm transition-transform duration-200 active:scale-95 ${
               isCompleted
                 ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                 : log?.status === 'missed'
@@ -138,10 +188,10 @@ export default function HabitCard({ habit, log, onProgress, onArchive, onFreezeA
             {isNegative ? <Ban className="w-5 h-5" /> : habitTitle.charAt(0).toUpperCase()}
           </div>
 
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h3
-                className={`text-sm font-semibold transition-colors duration-200 ${
+                className={`text-sm font-semibold truncate transition-colors duration-200 ${
                   isCompleted && !isNegative
                     ? 'text-slate-400 line-through decoration-slate-600'
                     : 'text-slate-100'
@@ -150,7 +200,7 @@ export default function HabitCard({ habit, log, onProgress, onArchive, onFreezeA
                 {habitTitle}
               </h3>
               {habit.category && (
-                <span className="text-[10px] font-medium bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded">
+                <span className="shrink-0 text-[10px] font-medium bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded">
                   {habit.category}
                 </span>
               )}
@@ -163,7 +213,9 @@ export default function HabitCard({ habit, log, onProgress, onArchive, onFreezeA
                   ? 'Slip recorded'
                   : 'Tap to confirm clean today'
                 : isQuantifiable
-                ? `${currentValue} / ${targetValue} ${habit.unit || ''}`
+                ? `${Math.min(currentValue, targetValue)} / ${targetValue} ${habit.unit || ''}${
+                    isAtLimit ? ' • Goal reached' : ''
+                  }`
                 : isCompleted
                 ? 'Completed'
                 : 'Tap to complete'}
@@ -171,7 +223,7 @@ export default function HabitCard({ habit, log, onProgress, onArchive, onFreezeA
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <div className={`flex items-center gap-1 border px-2 py-0.5 rounded-full text-xs font-semibold transition-all ${flameStyle.bg}`}>
             <Flame className={`w-3.5 h-3.5 ${flameStyle.icon}`} />
             <span>{streak}</span>
@@ -180,7 +232,8 @@ export default function HabitCard({ habit, log, onProgress, onArchive, onFreezeA
           {!isQuantifiable ? (
             <button
               onClick={handleToggle}
-              className={`w-9 h-9 rounded-xl flex items-center justify-center transition-all duration-200 active:scale-90 ${
+              disabled={isBusy}
+              className={`w-9 h-9 rounded-xl flex items-center justify-center transition-all duration-200 active:scale-90 disabled:opacity-60 ${
                 isCompleted
                   ? 'bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-500/25 ring-2 ring-emerald-400/20'
                   : log?.status === 'missed'
@@ -198,16 +251,23 @@ export default function HabitCard({ habit, log, onProgress, onArchive, onFreezeA
             <div className="flex items-center gap-1">
               <button
                 onClick={() => handleIncrement(-1)}
-                disabled={currentValue <= 0}
+                disabled={currentValue <= 0 || isBusy}
                 className="w-7 h-7 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300 disabled:opacity-30 active:scale-90"
+                title="Decrease progress"
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => handleIncrement(1)}
-                className="w-7 h-7 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 hover:bg-emerald-500/20 active:scale-90"
+                aria-disabled={isAtLimit || isBusy}
+                className={`w-7 h-7 rounded-lg border flex items-center justify-center transition-all active:scale-90 ${
+                  isAtLimit
+                    ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                    : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20'
+                }`}
+                title={isAtLimit ? 'Daily goal reached' : 'Increase progress'}
               >
-                <Plus className="w-3.5 h-3.5" />
+                {isAtLimit ? <Check className="w-3.5 h-3.5 stroke-[2.5]" /> : <Plus className="w-3.5 h-3.5" />}
               </button>
             </div>
           )}

@@ -12,17 +12,21 @@ interface NewHabitModalProps {
 
 const CATEGORIES = ['General', 'Fitness', 'Productivity', 'Mindset', 'Health']
 
-export default function NewHabitModal({ isOpen, initialCategory = 'General', onClose, onSave }: NewHabitModalProps) {
+export default function NewHabitModal({
+  isOpen,
+  initialCategory = 'General',
+  onClose,
+  onSave,
+}: NewHabitModalProps) {
   const [title, setTitle] = useState('')
   const [category, setCategory] = useState(initialCategory)
   const [habitType, setHabitType] = useState<'positive' | 'negative'>('positive')
   const [isQuantifiable, setIsQuantifiable] = useState(false)
-  const [targetValue, setTargetValue] = useState(1)
+  const [targetInput, setTargetInput] = useState('1')
   const [unit, setUnit] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
 
-  // Reset category to whatever tab is currently active when the modal opens
   useEffect(() => {
     if (isOpen) {
       setCategory(initialCategory)
@@ -34,27 +38,62 @@ export default function NewHabitModal({ isOpen, initialCategory = 'General', onC
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!title.trim()) return
+
+    const trimmedTitle = title.trim()
+    if (!trimmedTitle) {
+      setFormError('Please enter a habit name.')
+      return
+    }
+    if (trimmedTitle.length > 60) {
+      setFormError('Habit name must be 60 characters or fewer.')
+      return
+    }
+
+    let finalTarget = 1
+    let finalUnit: string | null = null
+
+    if (habitType === 'negative') {
+      finalTarget = 1
+      finalUnit = 'slip'
+    } else if (isQuantifiable) {
+      const trimmedTarget = targetInput.trim()
+      if (!/^\d+$/.test(trimmedTarget)) {
+        setFormError('Target must be a whole number between 1 and 10,000.')
+        return
+      }
+      const parsedTarget = Number(trimmedTarget)
+      if (!Number.isInteger(parsedTarget) || parsedTarget < 1 || parsedTarget > 10000) {
+        setFormError('Target must be a whole number between 1 and 10,000.')
+        return
+      }
+      finalTarget = parsedTarget
+      const trimmedUnit = unit.trim()
+      if (trimmedUnit.length > 20) {
+        setFormError('Unit must be 20 characters or fewer.')
+        return
+      }
+      finalUnit = trimmedUnit || null
+    }
 
     setSubmitting(true)
     setFormError(null)
 
     const result = await onSave({
-      title: title.trim(),
+      title: trimmedTitle,
       category,
       habit_type: habitType,
-      target_value: habitType === 'negative' ? 1 : isQuantifiable ? Number(targetValue) : 1,
-      unit: habitType === 'negative' ? 'slip' : isQuantifiable ? unit.trim() : null,
+      target_value: finalTarget,
+      unit: finalUnit,
     })
 
     setSubmitting(false)
 
     if (result.success) {
       setTitle('')
-      setCategory('General')
+      setCategory(initialCategory)
       setHabitType('positive')
       setIsQuantifiable(false)
-      setTargetValue(1)
+      setTargetInput('1')
       setUnit('')
       onClose()
     } else {
@@ -68,7 +107,10 @@ export default function NewHabitModal({ isOpen, initialCategory = 'General', onC
         <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
           <h3 className="text-base font-semibold text-slate-100">Create New Habit</h3>
           <button
-            onClick={() => { setFormError(null); onClose(); }}
+            onClick={() => {
+              setFormError(null)
+              onClose()
+            }}
             className="p-1 rounded-lg text-slate-400 hover:text-slate-200"
           >
             <X className="w-4 h-4" />
@@ -83,10 +125,14 @@ export default function NewHabitModal({ isOpen, initialCategory = 'General', onC
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1">Habit Name</label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-medium text-slate-400">Habit Name</label>
+              <span className="text-[10px] text-slate-500">{title.length}/60</span>
+            </div>
             <input
               type="text"
               required
+              maxLength={60}
               placeholder={habitType === 'positive' ? 'e.g. Morning Run' : 'e.g. No Sugary Drinks'}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -99,7 +145,10 @@ export default function NewHabitModal({ isOpen, initialCategory = 'General', onC
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => { setHabitType('positive'); setIsQuantifiable(false); }}
+                onClick={() => {
+                  setHabitType('positive')
+                  setIsQuantifiable(false)
+                }}
                 className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-medium border transition-all ${
                   habitType === 'positive'
                     ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-300'
@@ -111,7 +160,10 @@ export default function NewHabitModal({ isOpen, initialCategory = 'General', onC
               </button>
               <button
                 type="button"
-                onClick={() => { setHabitType('negative'); setIsQuantifiable(false); }}
+                onClick={() => {
+                  setHabitType('negative')
+                  setIsQuantifiable(false)
+                }}
                 className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-medium border transition-all ${
                   habitType === 'negative'
                     ? 'bg-rose-500/10 border-rose-500/40 text-rose-300'
@@ -153,25 +205,29 @@ export default function NewHabitModal({ isOpen, initialCategory = 'General', onC
                   onChange={(e) => setIsQuantifiable(e.target.checked)}
                   className="rounded bg-slate-950 border-slate-800 text-emerald-500 focus:ring-0"
                 />
-                <span>Quantifiable Target (e.g. pages, ml, reps)</span>
+                <span>Quantifiable Target (e.g. pages, ml, mins)</span>
               </label>
 
               {isQuantifiable && (
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">Target</label>
+                    <label className="block text-[11px] text-slate-400 mb-1">Target (1–10,000)</label>
                     <input
                       type="number"
-                      min="1"
-                      value={targetValue}
-                      onChange={(e) => setTargetValue(Number(e.target.value))}
+                      min={1}
+                      max={10000}
+                      step={1}
+                      inputMode="numeric"
+                      value={targetInput}
+                      onChange={(e) => setTargetInput(e.target.value)}
                       className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">Unit</label>
+                    <label className="block text-[11px] text-slate-400 mb-1">Unit (max 20)</label>
                     <input
                       type="text"
+                      maxLength={20}
                       placeholder="e.g. ml, mins"
                       value={unit}
                       onChange={(e) => setUnit(e.target.value)}

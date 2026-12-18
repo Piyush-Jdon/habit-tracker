@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, useCallback, useRef } from 'react'
 import { createClient } from '@/utils/supabase/client'
-import { Shield, Plus, LogOut, Zap, Award } from 'lucide-react'
+import { Shield, Plus, LogOut, Zap, Award, CheckCircle2, AlertTriangle, Info } from 'lucide-react'
 import confetti from 'canvas-confetti'
 import HabitCard from '@/components/HabitCard'
 import Heatmap from '@/components/Heatmap'
@@ -13,6 +13,8 @@ import { sounds } from '@/utils/sound'
 
 const CATEGORIES = ['All', 'General', 'Fitness', 'Productivity', 'Mindset', 'Health']
 const FREE_HABIT_LIMIT = 5
+
+type ToastTone = 'info' | 'success' | 'warning'
 
 function getLocalTodayDate(): string {
   const d = new Date()
@@ -33,9 +35,25 @@ export default function Home() {
   const [today, setToday] = useState<string>('')
   const [selectedCategory, setSelectedCategory] = useState<string>('All')
   const [milestoneMessage, setMilestoneMessage] = useState<string | null>(null)
+  const [toast, setToast] = useState<{ text: string; tone: ToastTone } | null>(null)
 
   const hasCelebrated100Ref = useRef(false)
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const supabase = createClient()
+
+  const showToast = useCallback((text: string, tone: ToastTone = 'info') => {
+    setToast({ text, tone })
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null)
+    }, 3500)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     setToday(getLocalTodayDate())
@@ -93,18 +111,23 @@ export default function Home() {
     if (error) console.error('OAuth sign in error:', error.message)
   }
 
-  const handleProgress = async (habitId: string, delta: number): Promise<boolean> => {
+  const handleProgress = async (
+    habitId: string,
+    delta: number,
+    action: 'progress' | 'undo' | 'slip' = 'progress'
+  ): Promise<boolean> => {
     if (!today) return false
 
     const { data, error } = await supabase.rpc('log_habit_progress', {
       p_habit_id: habitId,
       p_log_date: today,
       p_value_delta: delta,
+      p_action: action,
     })
 
     if (error) {
       console.error('Error logging habit progress:', error.message || error.details || error)
-      alert(`Could not save progress: ${error.message || 'Database error'}`)
+      showToast(`Could not save progress: ${error.message || 'Database error'}`, 'warning')
       return false
     }
 
@@ -112,6 +135,7 @@ export default function Home() {
       const result = Array.isArray(data) ? data[0] : data
       if (!result) return false
 
+      // Sync local state with authoritative database values
       setLogs((prev) => {
         const filtered = prev.filter((l) => !(l.habit_id === habitId && l.log_date === today))
         return [
@@ -132,6 +156,11 @@ export default function Home() {
             : h
         )
       )
+
+      if (result.hit_limit) {
+        showToast('Daily goal already reached.', 'info')
+        return false
+      }
 
       if (user) {
         const { data: updatedProfile } = await supabase
@@ -166,6 +195,7 @@ export default function Home() {
     if (!error) {
       await loadData(user.id, today)
       setSelectedCategory(habitPayload.category || 'All')
+      showToast(`Created "${habitPayload.title}".`, 'success')
       return { success: true }
     } else {
       return { success: false, error: error.message }
@@ -180,6 +210,9 @@ export default function Home() {
 
     if (!error) {
       setHabits((prev) => prev.filter((h) => h.id !== habitId))
+      showToast('Habit archived.', 'info')
+    } else {
+      showToast(`Could not archive habit: ${error.message}`, 'warning')
     }
   }
 
@@ -199,15 +232,35 @@ export default function Home() {
     return log?.status === 'completed'
   }).length
 
+  // Celebrate 100% completion once per local calendar day (persisted across reloads)
   useEffect(() => {
-    if (habits.length > 0 && completedTodayCount === habits.length && !hasCelebrated100Ref.current) {
-      hasCelebrated100Ref.current = true
-      confetti({ particleCount: 100, spread: 80, origin: { y: 0.5 } })
-      sounds.playSuccess()
-    } else if (completedTodayCount < habits.length) {
-      hasCelebrated100Ref.current = false
+    if (!today || loading || habits.length === 0) return
+
+    const storageKey = `celebrated_${today}`
+    let alreadyCelebrated = false
+    try {
+      alreadyCelebrated = localStorage.getItem(storageKey) === '1'
+    } catch {
+      alreadyCelebrated = hasCelebrated100Ref.current
     }
-  }, [completedTodayCount, habits.length])
+
+    if (completedTodayCount === habits.length) {
+      if (!alreadyCelebrated && !hasCelebrated100Ref.current) {
+        hasCelebrated100Ref.current = true
+        try {
+          localStorage.setItem(storageKey, '1')
+        } catch {}
+        confetti({ particleCount: 100, spread: 80, origin: { y: 0.5 } })
+        sounds.playSuccess()
+        showToast('All habits completed today! 🔥', 'success')
+      }
+    } else {
+      hasCelebrated100Ref.current = false
+      try {
+        localStorage.removeItem(storageKey)
+      } catch {}
+    }
+  }, [completedTodayCount, habits.length, loading, today, showToast])
 
   if (loading) {
     return (
@@ -287,6 +340,30 @@ export default function Home() {
         </div>
       </header>
 
+      {/* Floating Toast Notification */}
+      {toast && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md pointer-events-none">
+          <div
+            className={`px-3.5 py-2.5 rounded-xl border backdrop-blur-md shadow-xl flex items-center gap-2 text-xs font-medium animate-fadeIn ${
+              toast.tone === 'success'
+                ? 'bg-emerald-950/90 border-emerald-500/40 text-emerald-200'
+                : toast.tone === 'warning'
+                ? 'bg-amber-950/90 border-amber-500/40 text-amber-200'
+                : 'bg-slate-900/95 border-slate-700 text-slate-200'
+            }`}
+          >
+            {toast.tone === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            ) : toast.tone === 'warning' ? (
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+            ) : (
+              <Info className="w-4 h-4 text-cyan-400 shrink-0" />
+            )}
+            <span>{toast.text}</span>
+          </div>
+        </div>
+      )}
+
       {milestoneMessage && (
         <div className="max-w-md mx-auto px-4 mt-3">
           <div className="bg-emerald-500/15 border border-emerald-500/40 rounded-xl p-3 flex items-center gap-2.5 text-xs text-emerald-300 animate-fadeIn">
@@ -297,7 +374,7 @@ export default function Home() {
       )}
 
       <div className="max-w-md mx-auto px-4 mt-5 space-y-4">
-        <Heatmap logs={logs} />
+        <Heatmap logs={logs} totalHabitsCount={habits.length} />
 
         <DailyProgressBar
           total={habits.length}
@@ -354,6 +431,7 @@ export default function Home() {
                   onProgress={handleProgress}
                   onArchive={handleArchiveHabit}
                   onFreezeAwarded={handleFreezeAwarded}
+                  onNotify={showToast}
                 />
               ))
             )}

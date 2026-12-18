@@ -5,10 +5,10 @@ import React from 'react'
 interface HeatmapProps {
   logs: any[]
   daysCount?: number
+  totalHabitsCount?: number
 }
 
-export default function Heatmap({ logs, daysCount = 35 }: HeatmapProps) {
-  // Generate date array ending today using local calendar time
+export default function Heatmap({ logs, daysCount = 35, totalHabitsCount = 0 }: HeatmapProps) {
   const days = Array.from({ length: daysCount }, (_, i) => {
     const d = new Date()
     d.setDate(d.getDate() - (daysCount - 1 - i))
@@ -22,17 +22,18 @@ export default function Heatmap({ logs, daysCount = 35 }: HeatmapProps) {
     const dayLogs = logs.filter((l) => l.log_date === dateStr)
     if (dayLogs.length === 0) return 'empty'
 
-    // Check if any habit was frozen on this date
     if (dayLogs.some((l) => l.status === 'frozen')) return 'frozen'
 
     const completed = dayLogs.filter((l) => l.status === 'completed').length
-    const ratio = completed / dayLogs.length
+    if (completed === 0) return 'empty'
 
-    if (ratio === 1) return 'level-4'
+    const denominator = Math.max(totalHabitsCount, dayLogs.length, 1)
+    const ratio = completed / denominator
+
+    if (ratio >= 1) return 'level-4'
     if (ratio >= 0.66) return 'level-3'
     if (ratio >= 0.33) return 'level-2'
-    if (ratio > 0) return 'level-1'
-    return 'empty'
+    return 'level-1'
   }
 
   const getColorClass = (status: string) => {
@@ -57,6 +58,8 @@ export default function Heatmap({ logs, daysCount = 35 }: HeatmapProps) {
       <div className="flex items-center justify-between mb-3 text-xs text-slate-400">
         <span className="font-medium text-slate-300">Activity Heatmap</span>
         <div className="flex items-center gap-1.5 text-[10px]">
+          <div className="w-2.5 h-2.5 rounded bg-cyan-400 mr-0.5" title="Frozen day" />
+          <span className="mr-1.5">Frozen</span>
           <span>Less</span>
           <div className="w-2.5 h-2.5 rounded bg-slate-900 border border-slate-800" />
           <div className="w-2.5 h-2.5 rounded bg-emerald-800/50" />
